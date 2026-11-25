@@ -1,0 +1,33 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: xaalis
+      POSTGRES_PASSWORD: xaalis
+      POSTGRES_DB: xaalis
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U xaalis"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+asyncpg://xaalis:xaalis@db:5432/xaalis
+      KEY_PEPPER: ${KEY_PEPPER:-dev-pepper}
+      JWT_SECRET: ${JWT_SECRET:-dev-jwt-secret-change-me-32-bytes-minimum}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@xaalis.sn}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
