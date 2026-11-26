@@ -234,3 +234,47 @@ async def confirm_intent(
     )
     await apply_event(session, row, Event.CONFIRM, f"confirmed_via_{result.operator}", "merchant")
     return to_out(await get_intent_row(session, auth, intent_id))
+
+
+async def intent_snapshot(session: AsyncSession, intent_id: str) -> dict[str, Any]:
+    row = (
+        (
+            await session.execute(
+                text(f"SELECT {COLUMNS} FROM payment_intents WHERE id = :i"), {"i": intent_id}
+            )
+        )
+        .mappings()
+        .one()
+    )
+    return to_out(row).model_dump(mode="json")
+
+
+async def expire_due_intents(session: AsyncSession, limit: int = 100) -> int:
+    """XG-07 : created/processing sans issue après 15 min -> expired (worker)."""
+    from app.events import emit_event
+
+    rows = (
+        (
+            await session.execute(
+                text(
+                    "SELECT id, status, merchant_id, livemode FROM payment_intents "
+                    "WHERE status IN ('created','processing') AND expires_at <= now() "
+                    "ORDER BY expires_at LIMIT :n FOR UPDATE SKIP LOCKED"
+                ),
+                {"n": limit},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    for row in rows:
+        await apply_event(session, row, Event.EXPIRE, "expired_after_15_minutes", "system")
+        await emit_event(
+            session,
+            row["merchant_id"],
+            row["livemode"],
+            "payment.expired",
+            await intent_snapshot(session, row["id"]),
+        )
+    await session.commit()
+    return len(rows)

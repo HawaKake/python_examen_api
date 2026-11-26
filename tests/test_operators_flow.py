@@ -1,94 +1,14 @@
 import asyncio
-from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
 import httpx
-import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import operators.main as sim
-from app.main import app
 from app.operators_client.breaker import BreakerState
-from app.operators_client.client import OperatorGateway, get_gateway
-from tests.conftest import admin_headers, bearer, make_merchant
-
-PHONE_77 = "+221771234512"
-
-
-@dataclass
-class Sim:
-    client: httpx.AsyncClient
-    gateway: OperatorGateway
-    hold: bool = False
-    held: list[tuple[str, bytes, dict[str, str]]] = field(default_factory=list)
-
-    async def chaos(self, **kw: object) -> None:
-        r = await self.client_sim().post("/_chaos", json=kw)
-        assert r.status_code == 200, r.text
-
-    def client_sim(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=sim.app), base_url="http://operators"
-        )
-
-    async def settle(self) -> None:
-        if sim.state.tasks:
-            await asyncio.gather(*list(sim.state.tasks))
-
-    async def deliver_held(self) -> list[httpx.Response]:
-        out = []
-        for url, body, headers in self.held:
-            out.append(await self.client.post(urlparse(url).path, content=body, headers=headers))
-        self.held.clear()
-        return out
-
-
-@pytest.fixture
-async def env(client: httpx.AsyncClient) -> AsyncIterator[Sim]:
-    sim.state = sim.SimState()
-    for cfg in sim.state.config.values():
-        cfg.failure_rate = 0.0
-        cfg.duplicate_rate = 0.0
-        cfg.forced_latency = 0.0
-    gateway = OperatorGateway(
-        http_factory=lambda: httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=sim.app), base_url="http://operators"
-        )
-    )
-    s = Sim(client=client, gateway=gateway)
-
-    async def sender(url: str, body: bytes, headers: dict[str, str]) -> None:
-        if s.hold:
-            s.held.append((url, body, headers))
-            return
-        await client.post(urlparse(url).path, content=body, headers=headers)
-
-    sim.state.sender = sender
-    app.dependency_overrides[get_gateway] = lambda: gateway
-    yield s
-    app.dependency_overrides.pop(get_gateway, None)
-
-
-async def new_intent(
-    client: httpx.AsyncClient, key: str, phone: str = PHONE_77, amount: int = 10_000
-) -> str:
-    r = await client.post(
-        "/v1/payment-intents",
-        headers=bearer(key),
-        json={"amount": amount, "currency": "XOF", "payer_phone": phone},
-    )
-    assert r.status_code == 201, r.text
-    return str(r.json()["id"])
-
-
-async def confirm(client: httpx.AsyncClient, key: str, pid: str, **h: str) -> httpx.Response:
-    return await client.post(f"/v1/payment-intents/{pid}/confirm", headers={**bearer(key), **h})
-
-
-async def get_status(client: httpx.AsyncClient, key: str, pid: str) -> dict:  # type: ignore[type-arg]
-    return (await client.get(f"/v1/payment-intents/{pid}", headers=bearer(key))).json()  # type: ignore[no-any-return]
+from tests.conftest import admin_headers, make_merchant
+from tests.support import Sim, confirm, get_status, new_intent
 
 
 async def test_full_payment_created_to_succeeded_with_ledger(

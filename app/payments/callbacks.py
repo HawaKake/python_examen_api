@@ -14,9 +14,10 @@ from app.auth import Session
 from app.config import settings
 from app.domain.state_machine import Event, Status
 from app.errors import ApiError, ProblemDetails
+from app.events import emit_event
 from app.ledger.postings import payment_succeeded_entries
 from app.ledger.service import post_transaction
-from app.payments.service import apply_event
+from app.payments.service import apply_event, intent_snapshot
 
 router = APIRouter(tags=["operators"])
 OperatorName = Literal["gopay", "teranga", "ndiaga"]
@@ -171,7 +172,27 @@ async def process_callback(session: Any, operator: str, payload: CallbackPayload
         )
         entries = payment_succeeded_entries(operator, intent["merchant_id"], intent["amount"])
         await post_transaction(session, f"payment {intent['id']}", entries)
+        event_type = "payment.succeeded"
     else:
         await apply_event(session, intent, Event.CALLBACK_KO, "operator_callback_ko", operator)
+        event_type = "payment.failed"
+    # Outbox : même transaction que le changement d'état et l'écriture au ledger.
+    await emit_event(
+        session,
+        intent["merchant_id"],
+        await _livemode(session, intent["id"]),
+        event_type,
+        await intent_snapshot(session, intent["id"]),
+    )
     await session.commit()
     return "processed"
+
+
+async def _livemode(session: Any, intent_id: str) -> bool:
+    return bool(
+        (
+            await session.execute(
+                text("SELECT livemode FROM payment_intents WHERE id = :i"), {"i": intent_id}
+            )
+        ).scalar_one()
+    )

@@ -1,5 +1,5 @@
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
@@ -11,8 +11,11 @@ from app.config import settings
 from app.db import get_session
 from app.main import app
 
+if TYPE_CHECKING:
+    from tests.support import Sim
+
 TABLES = (
-    "ledger_entries, ledger_transactions, operator_callbacks, reconciliation_alerts, payment_events, payment_intents, "
+    "webhook_deliveries, outbox_events, webhook_endpoints, refunds, ledger_entries, ledger_transactions, operator_callbacks, reconciliation_alerts, payment_events, payment_intents, "
     "idempotency_keys, api_keys, merchant_environments, merchants"
 )
 
@@ -66,3 +69,35 @@ async def make_merchant(client: httpx.AsyncClient, name: str = "Boutique") -> di
 
 def bearer(key: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {key}"}
+
+
+@pytest.fixture
+async def env(client: httpx.AsyncClient) -> AsyncIterator["Sim"]:
+    from urllib.parse import urlparse
+
+    import operators.main as sim
+    from app.operators_client.client import OperatorGateway, get_gateway
+    from tests.support import Sim
+
+    sim.state = sim.SimState()
+    for cfg in sim.state.config.values():
+        cfg.failure_rate = 0.0
+        cfg.duplicate_rate = 0.0
+        cfg.forced_latency = 0.0
+    gateway = OperatorGateway(
+        http_factory=lambda: httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=sim.app), base_url="http://operators"
+        )
+    )
+    s = Sim(client=client, gateway=gateway)
+
+    async def sender(url: str, body: bytes, headers: dict[str, str]) -> None:
+        if s.hold:
+            s.held.append((url, body, headers))
+            return
+        await client.post(urlparse(url).path, content=body, headers=headers)
+
+    sim.state.sender = sender
+    app.dependency_overrides[get_gateway] = lambda: gateway
+    yield s
+    app.dependency_overrides.pop(get_gateway, None)

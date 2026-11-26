@@ -1,16 +1,35 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
+from app.config import settings
+from app.db import SessionLocal
 from app.errors import install_error_handlers
 from app.ledger.router import router as ledger_router
 from app.merchants.router import router as merchants_router
 from app.payments.callbacks import router as callbacks_router
 from app.payments.router import router as payments_router
+from app.refunds.router import router as refunds_router
+from app.seed import seed_demo
+from app.webhooks.router import router as webhooks_router
 
-app = FastAPI(title="Xaalis Gateway", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    if settings.seed_demo:
+        async with SessionLocal() as session:
+            await seed_demo(session)
+    yield
+
+
+app = FastAPI(title="Xaalis Gateway", version="1.0.0", lifespan=lifespan)
 install_error_handlers(app)
 app.include_router(merchants_router)
 app.include_router(payments_router)
 app.include_router(callbacks_router)
+app.include_router(refunds_router)
+app.include_router(webhooks_router)
 app.include_router(ledger_router)
 
 
