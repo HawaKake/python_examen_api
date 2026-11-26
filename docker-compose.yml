@@ -18,16 +18,34 @@ services:
     ports:
       - "6379:6379"
 
+  operators:
+    build: .
+    command: ["uvicorn", "operators.main:app", "--host", "0.0.0.0", "--port", "8100"]
+    environment:
+      OPERATOR_SECRET: ${OPERATOR_SECRET:-dev-operator-secret}
+    ports:
+      - "8100:8100"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8100/healthz')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
   api:
     build: .
     environment:
-      DATABASE_URL: postgresql+asyncpg://xaalis:xaalis@db:5432/xaalis
+      DATABASE_URL: postgresql+asyncpg://xaalis:xaalis@db:5432/xaalis?ssl=disable
       KEY_PEPPER: ${KEY_PEPPER:-dev-pepper}
       JWT_SECRET: ${JWT_SECRET:-dev-jwt-secret-change-me-32-bytes-minimum}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@xaalis.sn}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
+      OPERATORS_URL: http://operators:8100
+      GATEWAY_PUBLIC_URL: http://api:8000
+      OPERATOR_SECRET: ${OPERATOR_SECRET:-dev-operator-secret}
     ports:
       - "8000:8000"
     depends_on:
       db:
         condition: service_healthy
+      operators:
+        condition: service_started

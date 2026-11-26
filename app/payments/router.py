@@ -1,10 +1,11 @@
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Header, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
 from app.auth import AnyAuth, SecretAuth, Session
 from app.errors import ProblemDetails
 from app.idempotency import request_hash, run_idempotent
+from app.operators_client.client import OperatorGateway, get_gateway
 from app.payments import service
 from app.payments.schemas import PaymentIntentIn, PaymentIntentList, PaymentIntentOut
 
@@ -73,3 +74,30 @@ async def cancel_payment_intent(
     out = await service.cancel_intent(session, auth, intent_id)
     await session.commit()
     return out
+
+
+@router.post(
+    "/v1/payment-intents/{intent_id}/confirm",
+    response_model=PaymentIntentOut,
+    status_code=202,
+    responses=PROBLEMS,
+)
+async def confirm_payment_intent(
+    intent_id: str,
+    request: Request,
+    auth: SecretAuth,
+    session: Session,
+    gateway: Annotated[OperatorGateway, Depends(get_gateway)],
+    idempotency_key: IdemKey = None,
+) -> Response:
+    request_id = request.headers.get("x-request-id")
+
+    async def handler() -> tuple[int, str]:
+        out = await service.confirm_intent(session, auth, intent_id, gateway, request_id)
+        return 202, out.model_dump_json()
+
+    h = request_hash(request.method, request.url.path, await request.body())
+    status, payload, replayed = await run_idempotent(
+        session, auth.environment_id, idempotency_key, h, handler
+    )
+    return _json(status, payload, replayed)

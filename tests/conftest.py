@@ -12,7 +12,7 @@ from app.db import get_session
 from app.main import app
 
 TABLES = (
-    "ledger_entries, ledger_transactions, payment_events, payment_intents, "
+    "ledger_entries, ledger_transactions, operator_callbacks, reconciliation_alerts, payment_events, payment_intents, "
     "idempotency_keys, api_keys, merchant_environments, merchants"
 )
 

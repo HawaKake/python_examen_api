@@ -10,6 +10,8 @@ from app.domain.payer import mask_phone
 from app.domain.state_machine import Event, InvalidTransitionError, Status, next_status
 from app.errors import ApiError, not_found
 from app.ids import new_id
+from app.operators_client.client import OperatorGateway
+from app.operators_client.routing import rank_operators
 from app.payments.schemas import PaymentIntentIn, PaymentIntentOut
 
 COLUMNS = (
@@ -164,3 +166,71 @@ async def list_intents(
         .all()
     )
     return [to_out(r) for r in rows[:limit]], len(rows) > limit
+
+
+MAX_PROCESSING_PER_PAYER = 3  # XG-14
+
+
+async def confirm_intent(
+    session: AsyncSession,
+    auth: AuthContext,
+    intent_id: str,
+    gateway: OperatorGateway,
+    request_id: str | None = None,
+) -> PaymentIntentOut:
+    row = await get_intent_row(session, auth, intent_id, lock=True)
+    # Valide la transition AVANT tout appel externe (409 si non autorisée).
+    try:
+        next_status(Status(row["status"]), Event.CONFIRM)
+    except InvalidTransitionError as exc:
+        raise ApiError(409, "invalid_transition", "Invalid transition", str(exc)) from None
+    expired = (
+        await session.execute(
+            text("SELECT expires_at <= now() FROM payment_intents WHERE id = :i"),
+            {"i": intent_id},
+        )
+    ).scalar_one()
+    if expired:
+        raise ApiError(409, "invalid_transition", "Invalid transition", "payment intent expired")
+
+    # XG-14 : verrou consultatif par payeur pour que deux confirmations simultanées ne passent pas.
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:p))"), {"p": row["payer_phone"]}
+    )
+    processing = (
+        await session.execute(
+            text(
+                "SELECT count(*) FROM payment_intents "
+                "WHERE payer_phone = :p AND livemode = :l AND status = 'processing'"
+            ),
+            {"p": row["payer_phone"], "l": auth.livemode},
+        )
+    ).scalar_one()
+    if processing >= MAX_PROCESSING_PER_PAYER:
+        raise ApiError(
+            429,
+            "too_many_processing",
+            "Too many requests",
+            "This payer already has 3 payments in progress",
+            {"Retry-After": "30"},
+        )
+
+    candidates = await rank_operators(session, row["payer_phone"])
+    result = await gateway.charge_with_failover(
+        candidates, intent_id, row["payer_phone"], row["amount"], request_id
+    )
+    if result is None:
+        # Aucun opérateur n'a rien accepté : rien n'est débité, l'intent reste `created`.
+        raise ApiError(
+            503,
+            "operator_unavailable",
+            "Service unavailable",
+            "No payment operator is currently available",
+            {"Retry-After": "30"},
+        )
+    await session.execute(
+        text("UPDATE payment_intents SET operator = :o, operator_ref = :r WHERE id = :i"),
+        {"o": result.operator, "r": result.operator_ref, "i": intent_id},
+    )
+    await apply_event(session, row, Event.CONFIRM, f"confirmed_via_{result.operator}", "merchant")
+    return to_out(await get_intent_row(session, auth, intent_id))

@@ -10,6 +10,9 @@ class Settings(BaseSettings):
     jwt_ttl_seconds: int = 3600
     admin_email: str = "admin@xaalis.sn"
     admin_password: str = "admin"
+    operators_url: str = "http://127.0.0.1:8100"
+    gateway_public_url: str = "http://127.0.0.1:8000"
+    operator_secret: str = "dev-operator-secret"
 
 
 settings = Settings()
