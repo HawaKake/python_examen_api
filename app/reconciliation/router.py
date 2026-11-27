@@ -2,7 +2,7 @@ from datetime import date
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from app.auth import AdminAuth, Session
 from app.errors import ApiError, ProblemDetails
@@ -13,6 +13,7 @@ from app.reconciliation.service import (
     reconcile_day,
     report_to_csv,
 )
+from app.schemas_base import StrictModel
 
 router = APIRouter(tags=["reconciliation"])
 PROBLEMS: dict[int | str, dict[str, Any]] = {
@@ -21,8 +22,7 @@ PROBLEMS: dict[int | str, dict[str, Any]] = {
 }
 
 
-class ReconciliationIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class ReconciliationIn(StrictModel):
     date: date
     # Optionnel : relevés CSV fournis directement (colonnes operator_ref,reference,amount,status),
     # utile pour tester avec des relevés piégés. Sinon on les télécharge sur le simulateur.

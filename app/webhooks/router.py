@@ -3,13 +3,14 @@ from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from app.auth import SecretAuth, Session
 from app.errors import ProblemDetails, not_found
 from app.events import ALLOWED_EVENTS, fan_out
 from app.ids import new_id
+from app.schemas_base import StrictModel
 from app.webhooks.ssrf import validate_webhook_url
 
 router = APIRouter(tags=["webhooks"])
@@ -20,8 +21,7 @@ PROBLEMS: dict[int | str, dict[str, Any]] = {
 }
 
 
-class EndpointIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class EndpointIn(StrictModel):
     url: Annotated[str, Field(min_length=8, max_length=2048, pattern=r"^https?://")]
     events: Annotated[list[str], Field(min_length=1, max_length=20)] = ["*"]  # noqa: RUF012
 

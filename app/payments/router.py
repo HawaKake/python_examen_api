@@ -2,12 +2,15 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from app.auth import AnyAuth, SecretAuth, Session
+from app.auth import AnyAuth, Limiter, SecretAuth, Session
+from app.config import settings
 from app.errors import ProblemDetails
 from app.idempotency import request_hash, run_idempotent
+from app.observability import current_request_id
 from app.operators_client.client import OperatorGateway, get_gateway
 from app.payments import service
 from app.payments.schemas import PaymentIntentIn, PaymentIntentList, PaymentIntentOut
+from app.ratelimit import enforce
 
 router = APIRouter(tags=["payment-intents"])
 
@@ -35,9 +38,12 @@ async def create_payment_intent(
     request: Request,
     auth: SecretAuth,
     session: Session,
+    limiter: Limiter,
     idempotency_key: IdemKey = None,
 ) -> Response:
     async def handler() -> tuple[int, str]:
+        # XG-13 : 20 créations par minute par numéro de payeur (les rejeux idempotents ne comptent pas)
+        await enforce(limiter, f"payer:{body.payer_phone}", settings.rate_limit_payer_intents)
         out = await service.create_intent(session, auth, body)
         return 201, out.model_dump_json()
 
@@ -90,7 +96,7 @@ async def confirm_payment_intent(
     gateway: Annotated[OperatorGateway, Depends(get_gateway)],
     idempotency_key: IdemKey = None,
 ) -> Response:
-    request_id = request.headers.get("x-request-id")
+    request_id = current_request_id()
 
     async def handler() -> tuple[int, str]:
         out = await service.confirm_intent(session, auth, intent_id, gateway, request_id)

@@ -3,19 +3,19 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from app.auth import AdminAuth, SecretAuth, Session
 from app.config import settings
 from app.errors import ApiError, ProblemDetails
 from app.merchants import service
+from app.schemas_base import StrictModel
 from app.security import create_admin_token
 
 router = APIRouter()
 
 
-class AdminTokenIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class AdminTokenIn(StrictModel):
     email: str = Field(max_length=200)
     password: str = Field(max_length=200)
 
@@ -25,8 +25,7 @@ class AdminTokenOut(BaseModel):
     token_type: str = "Bearer"
 
 
-class MerchantIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class MerchantIn(StrictModel):
     name: Annotated[str, Field(min_length=1, max_length=120)]
     email: Annotated[
         str, Field(min_length=3, max_length=200, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")

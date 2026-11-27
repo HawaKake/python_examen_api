@@ -2,12 +2,13 @@ from datetime import date, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, Request, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from app.auth import AdminAuth, SecretAuth, Session, SignedAuth
 from app.errors import ProblemDetails
 from app.idempotency import request_hash, run_idempotent
 from app.payouts import service
+from app.schemas_base import StrictModel
 
 router = APIRouter()
 PROBLEMS: dict[int | str, dict[str, Any]] = {
@@ -27,8 +28,7 @@ class PayoutResponse(BaseModel):
     created_at: datetime
 
 
-class SettlementIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class SettlementIn(StrictModel):
     date: date  # règle tous les paiements réussis AVANT ce jour (heure de Dakar)
 
 

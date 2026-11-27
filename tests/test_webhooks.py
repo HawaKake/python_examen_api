@@ -261,3 +261,11 @@ async def test_xg07_expiration_worker(
     ).scalar_one()
     assert n == 2
     assert await expire_due_intents(session) == 0  # idempotent
+
+
+@pytest.mark.parametrize("url", ["http://[abc/hook", "http://host:notaport/x", "http://[::1/x"])
+async def test_malformed_webhook_url_is_422_not_500(client: httpx.AsyncClient, url: str) -> None:
+    m = await make_merchant(client)
+    for key in (m["secret_key"], m["live_secret_key"]):
+        r = await client.post("/v1/webhook-endpoints", headers=bearer(key), json={"url": url})
+        assert r.status_code == 422 and r.json()["code"] == "invalid_webhook_url"

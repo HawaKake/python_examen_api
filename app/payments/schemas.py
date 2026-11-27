@@ -1,13 +1,14 @@
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, Field, StrictInt
+
+from app.schemas_base import StrictModel
 
 Phone = Annotated[str, Field(pattern=r"^\+2217\d{8}$", description="E.164 sénégalais")]
 
 
-class PaymentIntentIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class PaymentIntentIn(StrictModel):
     amount: Annotated[StrictInt, Field(ge=100, le=2_000_000)]  # XG-01 : entier, 100..2 000 000
     currency: Literal["XOF"] = "XOF"  # XG-02
     payer_phone: Phone  # XG-03

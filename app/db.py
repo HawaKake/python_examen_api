@@ -12,3 +12,8 @@ async def get_session() -> AsyncIterator[AsyncSession]:
     """Une session par requête. Les commit sont explicites ; sinon rollback à la fermeture."""
     async with SessionLocal() as session:
         yield session
+
+
+def get_session_factory() -> async_sessionmaker[AsyncSession]:
+    """Fabrique de sessions pour les flux longs (SSE) : on ne garde pas une connexion ouverte."""
+    return SessionLocal

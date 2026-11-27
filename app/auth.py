@@ -7,8 +7,10 @@ from fastapi import Depends, Request
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.db import get_session
 from app.errors import ApiError
+from app.ratelimit import RateLimiter, enforce, get_rate_limiter
 from app.security import decode_admin_token, hash_key, verify_signature
 
 Session = Annotated[AsyncSession, Depends(get_session)]
@@ -20,6 +22,7 @@ class AuthContext:
     environment_id: str
     livemode: bool
     key_kind: str  # "secret" | "public"
+    key_id: str = ""
 
 
 def _unauthorized(detail: str) -> ApiError:
@@ -40,7 +43,7 @@ async def _auth_from_key(session: AsyncSession, token: str, allow_public: bool) 
             (
                 await session.execute(
                     text(
-                        "SELECT e.merchant_id, e.id AS env_id, e.livemode "
+                        "SELECT e.merchant_id, e.id AS env_id, e.livemode, k.id AS key_id "
                         "FROM api_keys k JOIN merchant_environments e ON e.id = k.environment_id "
                         "WHERE k.secret_hash = :h AND (k.expires_at IS NULL OR k.expires_at > now())"
                     ),
@@ -56,7 +59,7 @@ async def _auth_from_key(session: AsyncSession, token: str, allow_public: bool) 
             (
                 await session.execute(
                     text(
-                        "SELECT merchant_id, id AS env_id, livemode "
+                        "SELECT merchant_id, id AS env_id, livemode, id AS key_id "
                         "FROM merchant_environments WHERE public_key = :k"
                     ),
                     {"k": token},
@@ -70,15 +73,22 @@ async def _auth_from_key(session: AsyncSession, token: str, allow_public: bool) 
         raise _unauthorized("Invalid API key")
     if row is None:
         raise _unauthorized("Invalid API key")
-    return AuthContext(row["merchant_id"], row["env_id"], row["livemode"], kind)
+    return AuthContext(row["merchant_id"], row["env_id"], row["livemode"], kind, row["key_id"])
 
 
-async def require_secret_key(request: Request, session: Session) -> AuthContext:
-    return await _auth_from_key(session, _bearer(request), allow_public=False)
+Limiter = Annotated[RateLimiter, Depends(get_rate_limiter)]
 
 
-async def require_any_key(request: Request, session: Session) -> AuthContext:
-    return await _auth_from_key(session, _bearer(request), allow_public=True)
+async def require_secret_key(request: Request, session: Session, limiter: Limiter) -> AuthContext:
+    ctx = await _auth_from_key(session, _bearer(request), allow_public=False)
+    await enforce(limiter, f"key:{ctx.key_id}", settings.rate_limit_per_key)  # XG-13
+    return ctx
+
+
+async def require_any_key(request: Request, session: Session, limiter: Limiter) -> AuthContext:
+    ctx = await _auth_from_key(session, _bearer(request), allow_public=True)
+    await enforce(limiter, f"key:{ctx.key_id}", settings.rate_limit_per_key)  # XG-13
+    return ctx
 
 
 async def require_admin(request: Request) -> str:

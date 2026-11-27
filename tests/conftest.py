@@ -8,11 +8,22 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from app.config import settings
-from app.db import get_session
+from app.db import get_session, get_session_factory
 from app.main import app
 
 if TYPE_CHECKING:
     from tests.support import Sim
+
+settings.rate_limit_backend = "memory"  # tests : pas besoin de Redis
+
+
+@pytest.fixture(autouse=True)
+def fresh_rate_limiter() -> None:
+    """Compteurs XG-13 remis à zéro avant chaque test."""
+    import app.ratelimit as rl
+
+    rl._limiter = None
+
 
 TABLES = (
     "job_runs, reconciliation_discrepancies, reconciliations, payouts, webhook_deliveries, outbox_events, webhook_endpoints, refunds, ledger_entries, ledger_transactions, operator_callbacks, reconciliation_alerts, payment_events, payment_intents, "
@@ -42,6 +53,7 @@ async def client() -> AsyncIterator[httpx.AsyncClient]:
             yield s
 
     app.dependency_overrides[get_session] = override
+    app.dependency_overrides[get_session_factory] = lambda: factory
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
         yield c

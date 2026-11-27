@@ -7,6 +7,7 @@ x-app-env: &app-env
   OPERATORS_URL: http://operators:8100
   GATEWAY_PUBLIC_URL: http://api:8000
   OPERATOR_SECRET: ${OPERATOR_SECRET:-dev-operator-secret}
+  REDIS_URL: redis://redis:6379/0
 
 services:
   db:
@@ -51,6 +52,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_started
       operators:
         condition: service_started
 

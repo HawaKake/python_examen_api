@@ -1,0 +1,92 @@
+name: ci
+on: [push, pull_request]
+
+env:
+  DATABASE_URL: postgresql+asyncpg://xaalis:xaalis@localhost:5432/xaalis?ssl=disable
+  RATE_LIMIT_BACKEND: memory
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: xaalis
+          POSTGRES_PASSWORD: xaalis
+          POSTGRES_DB: xaalis
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U xaalis" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy app operators merchant_demo
+      - run: uv run alembic upgrade head
+      - run: uv run pytest --cov=app --cov-report=term-missing --cov-fail-under=85
+
+  schemathesis:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: xaalis
+          POSTGRES_PASSWORD: xaalis
+          POSTGRES_DB: xaalis
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U xaalis" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      SEED_DEMO: "1"
+      RATE_LIMIT_PER_KEY: "10000000"
+      RATE_LIMIT_PAYER_INTENTS: "10000000"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+      - run: uv sync --frozen
+      - run: uv run alembic upgrade head
+      - name: Start API
+        run: |
+          nohup uv run uvicorn app.main:app --port 8000 > api.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf localhost:8000/readyz && break; sleep 1; done
+      - name: Schemathesis (aucune erreur 500)
+        run: >
+          uv run schemathesis run http://localhost:8000/openapi.json
+          --checks not_a_server_error --max-examples 30
+          -H "Authorization: Bearer sk_test_demo_xaalis_00000000000000000000"
+          --exclude-path-regex "stream|/v1/admin"
+      - name: API logs on failure
+        if: failure()
+        run: tail -50 api.log
+
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker compose up --build sur un clone propre
+        run: |
+          docker compose up -d --build
+          for port in 8000 8100 8200; do
+            for i in $(seq 1 60); do curl -sf localhost:$port/healthz && break; sleep 2; done
+            curl -sf localhost:$port/healthz
+          done
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --tail 80
+      - run: docker compose down -v
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

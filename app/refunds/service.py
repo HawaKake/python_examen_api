@@ -1,6 +1,6 @@
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, Field, StrictInt
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,12 +12,12 @@ from app.ids import new_id
 from app.ledger.accounts import acct
 from app.ledger.service import EntryIn, post_transaction
 from app.payments.service import apply_event, get_intent_row, intent_snapshot
+from app.schemas_base import StrictModel
 
 REFUND_WINDOW_DAYS = 30  # XG-08
 
 
-class RefundIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class RefundIn(StrictModel):
     payment_intent: str = Field(min_length=3, max_length=64)
     amount: StrictInt | None = Field(default=None, ge=1, le=2_000_000)
 

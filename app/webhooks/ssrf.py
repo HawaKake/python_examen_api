@@ -36,16 +36,21 @@ async def resolve_host(host: str, port: int) -> list[str]:
 
 
 async def validate_webhook_url(url: str, livemode: bool) -> None:
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+    try:
+        parsed = urlparse(url)
+        host_or_none = parsed.hostname
+        port = parsed.port  # lève ValueError si le port est invalide
+    except ValueError:
+        raise _bad("Malformed URL") from None
+    if parsed.scheme not in ("http", "https") or not host_or_none:
         raise _bad("URL must be http(s) with a host")
     if parsed.username or parsed.password:
         raise _bad("Credentials in URL are not allowed")
     if not livemode:
         return  # en test, on autorise localhost / merchant-demo
-    host = parsed.hostname
+    host = host_or_none
     if host.lower() == "localhost" or host.lower().endswith(".localhost"):
         raise _bad("Private or local addresses are not allowed")
-    ips = await resolve_host(host, parsed.port or (443 if parsed.scheme == "https" else 80))
+    ips = await resolve_host(host, port or (443 if parsed.scheme == "https" else 80))
     if not ips or any(is_blocked_ip(ip) for ip in ips):
         raise _bad("Private or local addresses are not allowed")

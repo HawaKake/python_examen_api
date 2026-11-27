@@ -14,6 +14,14 @@ dependencies = [
     "tenacity>=9.0",
     "httpx>=0.27",
     "polars>=1.0",
+    "strawberry-graphql[fastapi]>=0.240",
+    "prometheus-client>=0.20",
+    "structlog>=24.4",
+    "redis>=5.0",
+    "redis>=5.0",
+    "strawberry-graphql[fastapi]>=0.250",
+    "prometheus-client>=0.20",
+    "structlog>=24.1",
 ]
 
 [dependency-groups]
@@ -24,6 +32,8 @@ dev = [
     "hypothesis>=6.100",
     "ruff>=0.6",
     "mypy>=1.11",
+    "schemathesis>=3.35",
+    "locust>=2.31",
 ]
 
 [tool.uv]
@@ -45,3 +55,10 @@ python_version = "3.12"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+[tool.coverage.run]
+source = ["app"]
+concurrency = ["greenlet", "thread"]
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = true

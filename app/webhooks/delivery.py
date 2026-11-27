@@ -50,7 +50,7 @@ async def deliver_one(
             (
                 await session.execute(
                     text(
-                        "SELECT d.id, d.event_id, d.attempts, e.payload, e.type, "
+                        "SELECT d.id, d.event_id, d.attempts, e.payload, e.type, e.request_id, "
                         "w.url, w.secret, w.livemode "
                         "FROM webhook_deliveries d "
                         "JOIN outbox_events e ON e.id = d.event_id "
@@ -78,6 +78,7 @@ async def deliver_one(
                     "Content-Type": "application/json",
                     "X-Xaalis-Signature": signature_header(row["secret"], ts, body),
                     "X-Xaalis-Event-Id": row["event_id"],
+                    **({"X-Request-Id": row["request_id"]} if row["request_id"] else {}),
                 },
             )
             code = resp.status_code

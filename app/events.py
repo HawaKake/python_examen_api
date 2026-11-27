@@ -9,6 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ids import new_id
+from app.observability import current_request_id
 
 ALLOWED_EVENTS = frozenset(
     {
@@ -41,10 +42,17 @@ async def emit_event(
 
     await session.execute(
         text(
-            "INSERT INTO outbox_events (id, merchant_id, livemode, type, payload) "
-            "VALUES (:i, :m, :l, :t, CAST(:p AS jsonb))"
+            "INSERT INTO outbox_events (id, merchant_id, livemode, type, payload, request_id) "
+            "VALUES (:i, :m, :l, :t, CAST(:p AS jsonb), :r)"
         ),
-        {"i": event_id, "m": merchant_id, "l": livemode, "t": event_type, "p": json.dumps(payload)},
+        {
+            "i": event_id,
+            "m": merchant_id,
+            "l": livemode,
+            "t": event_type,
+            "p": json.dumps(payload),
+            "r": current_request_id(),
+        },
     )
     await fan_out(session, event_id, merchant_id, livemode, event_type)
     return event_id
