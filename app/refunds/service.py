@@ -9,6 +9,7 @@ from app.domain.state_machine import Event, InvalidTransitionError, Status, next
 from app.errors import ApiError
 from app.events import emit_event
 from app.ids import new_id
+from app.ledger.accounts import acct
 from app.ledger.service import EntryIn, post_transaction
 from app.payments.service import apply_event, get_intent_row, intent_snapshot
 
@@ -83,8 +84,10 @@ async def create_refund(session: AsyncSession, auth: AuthContext, data: RefundIn
             f"Refund exceeds refundable amount ({remaining} XOF)",
         )
 
-    available = await _balance(session, f"merchant_available:{auth.merchant_id}")
-    pending = await _balance(session, f"merchant_pending:{auth.merchant_id}")
+    available = await _balance(
+        session, acct(f"merchant_available:{auth.merchant_id}", auth.livemode)
+    )
+    pending = await _balance(session, acct(f"merchant_pending:{auth.merchant_id}", auth.livemode))
     if amount > max(available, 0) + max(pending, 0):  # XG-11
         raise ApiError(
             409,
@@ -99,10 +102,14 @@ async def create_refund(session: AsyncSession, auth: AuthContext, data: RefundIn
     take_pending = amount - take_available
     entries: list[EntryIn] = []
     if take_available:
-        entries.append(EntryIn(f"merchant_available:{auth.merchant_id}", take_available))
+        entries.append(
+            EntryIn(acct(f"merchant_available:{auth.merchant_id}", auth.livemode), take_available)
+        )
     if take_pending:
-        entries.append(EntryIn(f"merchant_pending:{auth.merchant_id}", take_pending))
-    entries.append(EntryIn(f"operator_clearing:{row['operator']}", -amount))
+        entries.append(
+            EntryIn(acct(f"merchant_pending:{auth.merchant_id}", auth.livemode), take_pending)
+        )
+    entries.append(EntryIn(acct(f"operator_clearing:{row['operator']}", auth.livemode), -amount))
     refund_id = new_id("re")
     await post_transaction(session, f"refund {refund_id}", entries)
 

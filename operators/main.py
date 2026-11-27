@@ -4,19 +4,22 @@ Lancé avec : uvicorn operators.main:app --port 8100
 """
 
 import asyncio
+import csv
 import hashlib
 import hmac
+import io
 import json
 import random
 import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from typing import Literal
 from urllib.parse import urlencode
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import settings
@@ -69,6 +72,7 @@ class SimState:
     sender: Sender = http_sender
     tasks: set[asyncio.Task[None]] = field(default_factory=set)
     log: list[dict[str, object]] = field(default_factory=list)  # débits acceptés
+    records: dict[tuple[str, str], dict[str, object]] = field(default_factory=dict)  # relevés
 
 
 state = SimState()
@@ -108,6 +112,9 @@ async def _send_callback(operator: str, ref: str, payload_in: ChargeIn) -> None:
     )
     await asyncio.sleep(delay)
     ok = random.random() >= cfg.failure_rate  # noqa: S311
+    record = state.records.get((operator, payload_in.reference))
+    if record is not None:
+        record["status"] = "success" if ok else "failed"
     data = {
         "operator_ref": ref,
         "reference": payload_in.reference,
@@ -139,6 +146,13 @@ async def charge(operator: OperatorName, body: ChargeIn) -> dict[str, str]:
     ref = f"{operator}_{uuid.uuid4().hex[:16]}"
     state.charges[key] = ref
     state.log.append({"operator": operator, "reference": body.reference, "amount": body.amount})
+    state.records[key] = {
+        "operator_ref": ref,
+        "reference": body.reference,
+        "amount": body.amount,
+        "status": "pending",
+        "day": datetime.now(UTC).date(),
+    }
     task = asyncio.create_task(_send_callback(operator, ref, body))
     state.tasks.add(task)
     task.add_done_callback(state.tasks.discard)
@@ -168,9 +182,57 @@ async def chaos_reset() -> dict[str, str]:
     state.config = default_config()
     state.charges.clear()
     state.log.clear()
+    state.records.clear()
     return {"status": "reset"}
 
 
 @app.get("/healthz")
 async def healthz() -> dict[str, str]:
     return {"status": "ok"}
+
+
+def build_statement(operator: str, day: date, anomalies: bool) -> str:
+    """Relevé CSV d'un jour : operator_ref,reference,amount,status.
+
+    Avec `anomalies`, on injecte (de façon déterministe, pour des démos reproductibles) :
+    1re ligne retirée (-> missing_in_statement), 2e ligne au montant +100 (-> amount_mismatch),
+    3e ligne dupliquée (-> duplicate), une ligne fantôme (-> missing_in_ledger).
+    """
+    rows = sorted(
+        (
+            r
+            for (op, _), r in state.records.items()
+            if op == operator and r["day"] == day and r["status"] in ("success", "failed")
+        ),
+        key=lambda r: str(r["operator_ref"]),
+    )
+    lines = [dict(r) for r in rows]
+    if anomalies and lines:
+        success_idx = [i for i, r in enumerate(lines) if r["status"] == "success"]
+        out = list(lines)
+        if len(success_idx) >= 2:
+            out[success_idx[1]]["amount"] = int(str(out[success_idx[1]]["amount"])) + 100
+        if len(success_idx) >= 3:
+            out.insert(success_idx[2] + 1, dict(out[success_idx[2]]))
+        if len(success_idx) >= 2:
+            out.pop(success_idx[0])
+        out.append(
+            {
+                "operator_ref": f"{operator}_ghost0001",
+                "reference": "pi_GHOST",
+                "amount": 5000,
+                "status": "success",
+            }
+        )
+        lines = out
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(["operator_ref", "reference", "amount", "status"])
+    for r in lines:
+        w.writerow([r["operator_ref"], r["reference"], r["amount"], r["status"]])
+    return buf.getvalue()
+
+
+@app.get("/statements/{day}.csv")
+async def statement(day: date, operator: OperatorName, anomalies: bool = True) -> Response:
+    return Response(build_statement(operator, day, anomalies), media_type="text/csv")

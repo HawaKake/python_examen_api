@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from tests.support import Sim
 
 TABLES = (
-    "webhook_deliveries, outbox_events, webhook_endpoints, refunds, ledger_entries, ledger_transactions, operator_callbacks, reconciliation_alerts, payment_events, payment_intents, "
+    "job_runs, reconciliation_discrepancies, reconciliations, payouts, webhook_deliveries, outbox_events, webhook_endpoints, refunds, ledger_entries, ledger_transactions, operator_callbacks, reconciliation_alerts, payment_events, payment_intents, "
     "idempotency_keys, api_keys, merchant_environments, merchants"
 )
 

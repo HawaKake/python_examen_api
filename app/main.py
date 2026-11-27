@@ -10,6 +10,8 @@ from app.ledger.router import router as ledger_router
 from app.merchants.router import router as merchants_router
 from app.payments.callbacks import router as callbacks_router
 from app.payments.router import router as payments_router
+from app.payouts.router import router as payouts_router
+from app.reconciliation.router import router as reconciliation_router
 from app.refunds.router import router as refunds_router
 from app.seed import seed_demo
 from app.webhooks.router import router as webhooks_router
@@ -29,6 +31,8 @@ app.include_router(merchants_router)
 app.include_router(payments_router)
 app.include_router(callbacks_router)
 app.include_router(refunds_router)
+app.include_router(payouts_router)
+app.include_router(reconciliation_router)
 app.include_router(webhooks_router)
 app.include_router(ledger_router)
 

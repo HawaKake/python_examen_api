@@ -84,7 +84,7 @@ async def process_callback(session: Any, operator: str, payload: CallbackPayload
         (
             await session.execute(
                 text(
-                    "SELECT id, merchant_id, status, operator, operator_ref, amount "
+                    "SELECT id, merchant_id, livemode, status, operator, operator_ref, amount "
                     "FROM payment_intents WHERE id = :i FOR UPDATE"
                 ),
                 {"i": payload.reference},
@@ -170,7 +170,9 @@ async def process_callback(session: Any, operator: str, payload: CallbackPayload
             ),
             {"r": payload.operator_ref, "i": intent["id"]},
         )
-        entries = payment_succeeded_entries(operator, intent["merchant_id"], intent["amount"])
+        entries = payment_succeeded_entries(
+            operator, intent["merchant_id"], intent["amount"], intent["livemode"]
+        )
         await post_transaction(session, f"payment {intent['id']}", entries)
         event_type = "payment.succeeded"
     else:
@@ -180,19 +182,9 @@ async def process_callback(session: Any, operator: str, payload: CallbackPayload
     await emit_event(
         session,
         intent["merchant_id"],
-        await _livemode(session, intent["id"]),
+        intent["livemode"],
         event_type,
         await intent_snapshot(session, intent["id"]),
     )
     await session.commit()
     return "processed"
-
-
-async def _livemode(session: Any, intent_id: str) -> bool:
-    return bool(
-        (
-            await session.execute(
-                text("SELECT livemode FROM payment_intents WHERE id = :i"), {"i": intent_id}
-            )
-        ).scalar_one()
-    )

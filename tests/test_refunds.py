@@ -44,7 +44,7 @@ async def test_refund_partial_then_full_statuses_and_ledger_xg10(
     m = await make_merchant(client)
     await paid_intent(env, client, m)  # solde suffisant
     pid = await paid_intent(env, client, m)
-    assert await _bal(session, f"merchant_pending:{m['id']}") == -19_640
+    assert await _bal(session, f"test:merchant_pending:{m['id']}") == -19_640
     r1 = await post_refund(client, m, pid, 4_000)
     assert r1.status_code == 201 and r1.json()["id"].startswith("re_")
     d = await get_status(client, m["secret_key"], pid)
@@ -54,8 +54,8 @@ async def test_refund_partial_then_full_statuses_and_ledger_xg10(
     d = await get_status(client, m["secret_key"], pid)
     assert d["status"] == "refunded" and d["amount_refunded"] == 10_000
     # XG-10 : la commission n'est pas remboursée -> le marchand supporte les 180 FCFA
-    assert await _bal(session, f"merchant_pending:{m['id']}") == -9_640
-    assert await _bal(session, "xaalis_revenue") == -360
+    assert await _bal(session, f"test:merchant_pending:{m['id']}") == -9_640
+    assert await _bal(session, "test:xaalis_revenue") == -360
     h = await client.get("/v1/admin/ledger/health", headers=await admin_headers(client))
     assert h.json()["balanced"] is True
     r3 = await post_refund(client, m, pid, 1)

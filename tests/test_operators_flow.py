@@ -25,9 +25,9 @@ async def test_full_payment_created_to_succeeded_with_ledger(
     bal = lambda a: session.execute(  # noqa: E731
         text("SELECT COALESCE(SUM(amount),0) FROM ledger_entries WHERE account = :a"), {"a": a}
     )
-    assert (await bal(f"merchant_pending:{m['id']}")).scalar_one() == -9_820
-    assert (await bal("xaalis_revenue")).scalar_one() == -180
-    assert (await bal("operator_clearing:ndiaga")).scalar_one() == 10_000
+    assert (await bal(f"test:merchant_pending:{m['id']}")).scalar_one() == -9_820
+    assert (await bal("test:xaalis_revenue")).scalar_one() == -180
+    assert (await bal("test:operator_clearing:ndiaga")).scalar_one() == 10_000
     h = await client.get("/v1/admin/ledger/health", headers=await admin_headers(client))
     assert h.json()["balanced"] is True
     events = (

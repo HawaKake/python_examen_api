@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     operators_url: str = "http://127.0.0.1:8100"
     gateway_public_url: str = "http://127.0.0.1:8000"
     operator_secret: str = "dev-operator-secret"
+    statement_anomalies: bool = True  # le simulateur injecte des anomalies dans les relevés
     # Données de démo (valeurs factices, jamais utilisables en production)
     seed_demo: bool = False
     demo_secret_key: str = "sk_test_demo_xaalis_00000000000000000000"
