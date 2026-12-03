@@ -19,6 +19,9 @@ from app.payments.service import get_intent_row, to_out
 
 router = APIRouter(tags=["payment-intents"])
 MAX_STREAM_SECONDS = 20 * 60  # un intent vit 15 min : on ferme toujours après 20 min
+# Le flux sert la page de paiement : il se ferme dès que l'issue du paiement est connue
+# (succeeded inclus). Les remboursements ultérieurs se lisent via GET ou les webhooks.
+STREAM_END = TERMINAL | {Status.SUCCEEDED}
 
 
 def sse(event: str, data: object, event_id: int | None = None) -> str:
@@ -56,7 +59,7 @@ async def stream_intent(
             )
         ).scalar_one()
     yield sse("snapshot", intent.model_dump(mode="json"), int(cursor))
-    if Status(intent.status) in TERMINAL:
+    if Status(intent.status) in STREAM_END:
         return
     cursor = max(int(cursor), last_id) if last_id else int(cursor)
     waited = last_ping = 0.0
@@ -78,7 +81,7 @@ async def stream_intent(
                 },
                 cursor,
             )
-            if Status(str(ev["new_state"])) in TERMINAL:
+            if Status(str(ev["new_state"])) in STREAM_END:
                 return
         if waited - last_ping >= 15:  # commentaire SSE : garde la connexion ouverte (proxies)
             last_ping = waited

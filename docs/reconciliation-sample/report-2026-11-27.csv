@@ -1,0 +1,6 @@
+operator,kind,operator_ref,intent_id,ledger_amount,statement_amount,detail
+gopay,amount_mismatch,gopay_21eca3d151964a87,pi_01M8F9CQZWF4B3H3E3ADRE95DA,10000,10100,ledger amount 10000 differs from statement amount 10100
+gopay,duplicate,gopay_22732fa25ac649b6,,,10000,reference appears 2 times in the statement
+gopay,missing_in_ledger,gopay_ghost0001,,,5000,line in the operator statement but absent from the ledger
+ndiaga,missing_in_ledger,ndiaga_ghost0001,,,5000,line in the operator statement but absent from the ledger
+gopay,missing_in_statement,gopay_00ea5e27ffad4290,pi_01M8F9CT0KTJ42ZGEH7MRJ98QC,10000,,payment in ledger but absent from the operator statement

@@ -65,3 +65,29 @@ async def test_stream_auth_bola_and_live_isolation(env: Sim, client: httpx.Async
     assert r.status_code == 404
     r = await client.get(f"/v1/payment-intents/{pid}/stream", headers=bearer(a["live_secret_key"]))
     assert r.status_code == 404  # XG-12
+
+
+async def test_stream_closes_when_payment_succeeds(
+    env: Sim, client: httpx.AsyncClient, monkeypatch
+) -> None:  # type: ignore[no-untyped-def]
+    from tests.support import confirm
+
+    monkeypatch.setattr(settings, "sse_poll_seconds", 0.05)
+    env.hold = True  # le callback de l'opérateur est retenu : l'intent reste `processing`
+    m = await make_merchant(client)
+    pid = await new_intent(client, m["secret_key"])
+    await confirm(client, m["secret_key"], pid)
+    await env.settle()
+
+    async def consume() -> httpx.Response:
+        return await client.get(
+            f"/v1/payment-intents/{pid}/stream", headers=bearer(m["secret_key"])
+        )
+
+    task = asyncio.create_task(consume())
+    await asyncio.sleep(0.2)
+    await env.deliver_held()  # l'opérateur confirme le paiement
+    resp = await asyncio.wait_for(task, timeout=5)
+    events = parse_sse(resp.text)
+    assert [e[0] for e in events] == ["snapshot", "status_changed"]
+    assert events[0][1]["status"] == "processing" and events[1][1]["status"] == "succeeded"

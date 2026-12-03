@@ -1,0 +1,60 @@
+{
+  "date": "2026-11-27",
+  "status": "completed",
+  "summary": {
+    "errors": {},
+    "matched": 6,
+    "duplicate": 1,
+    "amount_mismatch": 1,
+    "missing_in_ledger": 2,
+    "missing_in_statement": 1
+  },
+  "discrepancies": [
+    {
+      "operator": "gopay",
+      "kind": "amount_mismatch",
+      "operator_ref": "gopay_21eca3d151964a87",
+      "intent_id": "pi_01M8F9CQZWF4B3H3E3ADRE95DA",
+      "ledger_amount": 10000,
+      "statement_amount": 10100,
+      "detail": "ledger amount 10000 differs from statement amount 10100"
+    },
+    {
+      "operator": "gopay",
+      "kind": "duplicate",
+      "operator_ref": "gopay_22732fa25ac649b6",
+      "intent_id": null,
+      "ledger_amount": null,
+      "statement_amount": 10000,
+      "detail": "reference appears 2 times in the statement"
+    },
+    {
+      "operator": "gopay",
+      "kind": "missing_in_ledger",
+      "operator_ref": "gopay_ghost0001",
+      "intent_id": null,
+      "ledger_amount": null,
+      "statement_amount": 5000,
+      "detail": "line in the operator statement but absent from the ledger"
+    },
+    {
+      "operator": "ndiaga",
+      "kind": "missing_in_ledger",
+      "operator_ref": "ndiaga_ghost0001",
+      "intent_id": null,
+      "ledger_amount": null,
+      "statement_amount": 5000,
+      "detail": "line in the operator statement but absent from the ledger"
+    },
+    {
+      "operator": "gopay",
+      "kind": "missing_in_statement",
+      "operator_ref": "gopay_00ea5e27ffad4290",
+      "intent_id": "pi_01M8F9CT0KTJ42ZGEH7MRJ98QC",
+      "ledger_amount": 10000,
+      "statement_amount": null,
+      "detail": "payment in ledger but absent from the operator statement"
+    }
+  ],
+  "alerts": []
+}
