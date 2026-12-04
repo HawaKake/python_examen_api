@@ -47,17 +47,32 @@ conteneurs sur la même machine que Locust (8 threads logiques). Résultats Locu
 | Maximum | 31 793 ms |
 | Erreurs | 6 (0,09 %) : 3 × HTTP 500, 3 × HTTP 0 (client coupé après délai) |
 
-**Objectif non atteint** : 58 à 90 req/s au lieu de 200, p95 de 9,1 s au lieu de 150 ms.
+**Objectif non atteint** : 58 à 90 req/s au lieu de 200, p95 de 9,1 s au lieu de 150 ms, 6 erreurs.
 
-### Essai 2 : 4 processus API (`WEB_CONCURRENCY=4`) — À COMPLÉTER
+### Essai 2 : 4 processus API (`WEB_CONCURRENCY=4`), même machine, même scénario
 
-| Mesure | Valeur |
-|---|---|
-| Débit moyen | _à remplir_ |
-| p50 / p95 / p99 | _à remplir_ |
-| Erreurs hors 429 | _à remplir_ |
+Résultats Locust pour `POST /v1/payment-intents` (200 utilisateurs, 2 minutes) :
 
-Ajoute une capture de la sortie Locust (ou du fichier `docs/load-test-results_stats.csv`).
+| Mesure | Essai 1 (1 processus) | Essai 2 (4 processus) | Évolution |
+|---|---|---|---|
+| Requêtes | 6 567 | 20 345 | × 3,1 |
+| Débit moyen | 58 req/s | **171 req/s** | × 2,9 |
+| Médiane (p50) | 1 800 ms | 220 ms | ÷ 8 |
+| p95 | 9 100 ms | **1 800 ms** | ÷ 5 |
+| p99 | 17 000 ms | 3 400 ms | ÷ 5 |
+| Maximum | 31 793 ms | 6 451 ms | ÷ 5 |
+| **Erreurs hors 429** | 6 (0,09 %) | **0 (0,00 %)** | éliminées |
+
+### Bilan par rapport à l'objectif du sujet
+
+| Objectif | Résultat | Atteint ? |
+|---|---|---|
+| 0 erreur hors 429 | 0 erreur sur 20 345 requêtes | **Oui** |
+| 200 créations/s | 171 req/s en moyenne (86 %) | Non, proche |
+| p95 < 150 ms | p95 = 1 800 ms (médiane 220 ms) | Non |
+
+Le passage à 4 processus a presque triplé le débit et supprimé toutes les erreurs ; la latence de
+queue reste élevée (p95 de 1,8 s alors que la médiane est de 220 ms).
 
 ## Analyse du goulot d'étranglement
 
@@ -71,7 +86,22 @@ n'utilise qu'un cœur, donc sa capacité plafonne autour de 85 à 130 req/s selo
 200 utilisateurs en boucle fermée, la latence converge vers `200 / 85 ≈ 2,4 s`, ce que l'on
 observe (moyenne 3 s, médiane 1,8 s). Remède : plusieurs processus (`WEB_CONCURRENCY`), au plus un
 par cœur disponible ; l'objectif de 200 req/s à p95 < 150 ms suppose de rester nettement sous la
-saturation de chaque processus, donc au moins 3 à 4 processus.
+saturation de chaque processus, donc au moins 3 à 4 processus. **L'essai 2 le confirme** : avec
+4 processus le débit est multiplié par 2,9 et les erreurs disparaissent.
+
+**1 bis. Pourquoi l'objectif n'est pas atteint même avec 4 processus** (hypothèses, à confirmer avec
+`docker stats` pendant le test) :
+- Le scénario Locust limite chaque utilisateur à 1 requête/s (`constant_pacing(1)`) : avec 200
+  utilisateurs le **maximum théorique est 200 req/s**, moins la montée en charge et la phase de
+  création des 200 marchands au début. 171 req/s représente donc environ 86 % du plafond du
+  générateur ; mesurer au-delà de 200 req/s demanderait plus d'utilisateurs.
+- Tout partage les **8 threads logiques** de la machine : 4 processus API, PostgreSQL, Redis, le
+  worker, le simulateur, Locust (qui consomme un cœur) et la machine virtuelle de Docker Desktop.
+  Ajouter des processus au-delà du nombre de cœurs libres n'apporte plus rien.
+- La latence de queue (p95 de 1,8 s pour une médiane de 220 ms) est typique d'un système proche
+  de la saturation : quelques requêtes attendent derrière des rafales, notamment pendant la montée
+  en charge où 200 utilisateurs créent leur marchand en même temps (`setup:token` : moyenne de
+  1,6 s).
 
 **2. Les 6 erreurs sont très probablement de la saturation, pas un défaut de logique.** Le maximum
 de 31,8 s est cohérent avec le délai d'attente du pool de connexions SQLAlchemy (30 s par défaut) :
@@ -92,6 +122,9 @@ le nombre de processus dépasserait la limite de la base.
   gain modeste devant le coût CPU du cadre applicatif.
 - Générateur de charge sur la même machine : Locust consomme lui aussi du CPU et fausse légèrement
   la mesure ; un test fiable utiliserait une machine séparée.
+
+**Suite possible** : exécuter Locust sur une autre machine, augmenter le nombre de cœurs alloués à
+Docker Desktop (WSL2), et relancer avec `WEB_CONCURRENCY` égal au nombre de cœurs libres.
 
 À mesurer avant d'optimiser davantage : `docker stats` pendant le test et `GET /metrics`
 (`xaalis_http_request_duration_seconds`).
