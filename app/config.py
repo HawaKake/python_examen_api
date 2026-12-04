@@ -10,6 +10,10 @@ class Settings(BaseSettings):
     jwt_ttl_seconds: int = 3600
     admin_email: str = "admin@xaalis.sn"
     admin_password: str = "admin"
+    # Pool de connexions PAR PROCESSUS : 4 processus API x 16 + worker 16 = 80 < max_connections
+    db_pool_size: int = 8
+    db_max_overflow: int = 8
+    db_pool_timeout: float = 10.0
     redis_url: str = "redis://127.0.0.1:6379/0"
     rate_limit_backend: str = "redis"  # "redis" | "memory"
     rate_limit_per_key: int = 100  # XG-13 : requêtes / minute / clé

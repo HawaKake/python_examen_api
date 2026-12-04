@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 PROBLEM_BASE = "https://api.xaalis.sn/problems/"
@@ -79,6 +80,17 @@ def install_error_handlers(app: FastAPI) -> None:
             "Validation error",
             "Request validation failed",
             extra={"errors": errors},
+        )
+
+    @app.exception_handler(PoolTimeoutError)
+    async def _overloaded(_: Request, __: PoolTimeoutError) -> JSONResponse:
+        # Plus de connexion de base disponible : on refuse proprement (délestage) au lieu d'une 500.
+        return problem_response(
+            503,
+            "service_overloaded",
+            "Service unavailable",
+            "The service is temporarily overloaded, retry shortly",
+            {"Retry-After": "1"},
         )
 
     @app.exception_handler(StarletteHTTPException)

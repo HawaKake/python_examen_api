@@ -6,11 +6,19 @@
 
 ```powershell
 docker compose up --build -d
-$env:ADMIN_PASSWORD = "admin"   # valeur de ADMIN_PASSWORD du compose
+$env:ADMIN_PASSWORD = "admin"   # valeur de ADMIN_PASSWORD du compose (sans fichier .env)
 uv run locust -f tests/load/locustfile.py --headless -u 200 -r 50 -t 2m --host http://localhost:8000 --csv docs/load-test-results
 ```
 
-Pour utiliser plusieurs processus API : `$env:WEB_CONCURRENCY = "4"` puis `docker compose up --build -d` (PowerShell ; la variable est transmise à l'API par le compose).
+Pour utiliser plusieurs processus API (PowerShell) :
+
+```powershell
+docker compose down
+$env:WEB_CONCURRENCY = "4"
+docker compose up --build -d
+```
+
+Le compose transmet `WEB_CONCURRENCY` à l'API (un processus uvicorn par valeur).
 
 ## Choix du scénario
 
@@ -18,48 +26,72 @@ Pour utiliser plusieurs processus API : `$env:WEB_CONCURRENCY = "4"` puis `docke
   **par clé** ; avec une seule clé, 200 req/s déclencheraient forcément des 429.
 - Chaque requête vise un **numéro de payeur différent** (limite XG-13 : 20 créations/min/payeur).
 - Les 429 sont comptés comme « limite voulue », pas comme erreur.
+- Boucle fermée : 200 utilisateurs attendent chacun leur réponse avant la requête suivante. La
+  latence observée est donc `utilisateurs / débit` (loi de Little) : un système saturé se traduit
+  par des latences élevées, pas par un débit supérieur.
 
 ## Résultats
 
-### Mesure préliminaire (environnement de développement de l'assistant, 1 CPU partagé)
+### Essai 1 : 1 processus API (`WEB_CONCURRENCY=1`), Docker Desktop sous Windows
+
+200 utilisateurs, montée de 50/s, 2 minutes, API + PostgreSQL + Redis + simulateur + worker en
+conteneurs sur la même machine que Locust (8 threads logiques). Résultats Locust pour
+`POST /v1/payment-intents` :
 
 | Mesure | Valeur |
 |---|---|
-| Machine | 1 vCPU partagé entre Locust, API (1 worker), PostgreSQL et Redis |
-| Utilisateurs | 150, 25 s |
-| Débit | 143 créations/s |
-| Erreurs | 0 |
-| p50 / p95 | 82 ms / 720 ms |
+| Requêtes | 6 567 |
+| Débit moyen sur la durée du test | 58 req/s (pics de 85 à 90 req/s) |
+| Médiane (p50) | 1 800 ms |
+| p95 / p99 | 9 100 ms / 17 000 ms |
+| Maximum | 31 793 ms |
+| Erreurs | 6 (0,09 %) : 3 × HTTP 500, 3 × HTTP 0 (client coupé après délai) |
 
-Cette machine est saturée par le générateur de charge lui-même : ces chiffres ne servent pas de
-résultat final.
+**Objectif non atteint** : 58 à 90 req/s au lieu de 200, p95 de 9,1 s au lieu de 150 ms.
 
-### Mesure finale (À COMPLÉTER sur ta machine, 2 minutes, 200 utilisateurs)
+### Essai 2 : 4 processus API (`WEB_CONCURRENCY=4`) — À COMPLÉTER
 
 | Mesure | Valeur |
 |---|---|
-| Machine (CPU / RAM) | _à remplir_ |
-| `WEB_CONCURRENCY` | _à remplir_ |
 | Débit moyen | _à remplir_ |
-| p95 | _à remplir_ |
+| p50 / p95 / p99 | _à remplir_ |
 | Erreurs hors 429 | _à remplir_ |
 
-Colle ici une capture de la sortie Locust (ou du fichier `docs/load-test-results_stats.csv`).
+Ajoute une capture de la sortie Locust (ou du fichier `docs/load-test-results_stats.csv`).
 
 ## Analyse du goulot d'étranglement
 
-Une création d'intent coûte environ 5 allers-retours : lecture de la clé (authentification),
-2 compteurs Redis (limite par clé, limite par payeur), INSERT de l'intent, INSERT de l'événement,
-puis COMMIT. Pistes, par ordre de probabilité :
+**1. Le CPU d'un seul processus est le goulot (cause principale).** Une création d'intent coûte
+environ 12 ms de temps de traitement (mesuré en séquence, sans concurrence) : authentification,
+deux compteurs Redis (limites XG-13), INSERT de l'intent, INSERT de l'événement, COMMIT, plus
+la validation Pydantic, la résolution des dépendances FastAPI, les logs JSON et les métriques. Le
+profilage ne montre **aucun point chaud isolé** (environ 7 000 appels de fonctions par requête,
+chacun peu coûteux) : le coût est réparti dans le cadre applicatif. Un processus Python asynchrone
+n'utilise qu'un cœur, donc sa capacité plafonne autour de 85 à 130 req/s selon la machine. Avec
+200 utilisateurs en boucle fermée, la latence converge vers `200 / 85 ≈ 2,4 s`, ce que l'on
+observe (moyenne 3 s, médiane 1,8 s). Remède : plusieurs processus (`WEB_CONCURRENCY`), au plus un
+par cœur disponible ; l'objectif de 200 req/s à p95 < 150 ms suppose de rester nettement sous la
+saturation de chaque processus, donc au moins 3 à 4 processus.
 
-1. **CPU d'un seul processus uvicorn** : l'API est asynchrone mais Python n'utilise qu'un cœur.
-   Remède : `WEB_CONCURRENCY=4` (un processus par cœur). Le disjoncteur étant en mémoire, chaque
-   processus a le sien (voir ADR sur le repli).
-2. **Latence PostgreSQL sur le COMMIT** (fsync). Remède possible : `synchronous_commit=off` en test
-   (non recommandé en production pour de l'argent).
-3. **Pool de connexions** : `pool_size=20` + `max_overflow=20` par processus. Si `pg_stat_activity`
-   montre des requêtes en attente, augmenter le pool sans dépasser `max_connections` de PostgreSQL.
-4. **Redis** : 2 allers-retours par requête ; un script Lua les regrouperait en un seul.
+**2. Les 6 erreurs sont très probablement de la saturation, pas un défaut de logique.** Le maximum
+de 31,8 s est cohérent avec le délai d'attente du pool de connexions SQLAlchemy (30 s par défaut) :
+sous surcharge, des requêtes attendent une connexion libre. (Déduction à confirmer dans les logs :
+`docker compose logs api | Select-String "QueuePool|TimeoutError"`.) Corrections apportées : le délai du pool
+passe à 10 s et, quand il expire, l'API répond **503 `service_overloaded` avec `Retry-After`**
+(délestage propre) au lieu d'une 500 (`test_pool_exhaustion_returns_503_not_500`).
 
-À mesurer avant d'optimiser : `docker stats` pendant le test, et `GET /metrics`
+**3. Taille du pool.** Chaque processus ouvre au plus `8 + 8 = 16` connexions
+(`DB_POOL_SIZE`, `DB_MAX_OVERFLOW`) : 4 processus API + le worker = 80 connexions, sous le
+`max_connections` de PostgreSQL (porté à 200 dans le compose). Un pool trop grand multiplié par
+le nombre de processus dépasserait la limite de la base.
+
+**4. Pistes non retenues.**
+- Désactiver le `COMMIT` synchrone (`synchronous_commit=off`) : gain de latence, mais perte possible
+  de transactions récentes en cas de panne ; inacceptable pour de l'argent.
+- Regrouper les deux compteurs Redis dans un script Lua : un aller-retour en moins par requête,
+  gain modeste devant le coût CPU du cadre applicatif.
+- Générateur de charge sur la même machine : Locust consomme lui aussi du CPU et fausse légèrement
+  la mesure ; un test fiable utiliserait une machine séparée.
+
+À mesurer avant d'optimiser davantage : `docker stats` pendant le test et `GET /metrics`
 (`xaalis_http_request_duration_seconds`).

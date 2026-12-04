@@ -145,3 +145,25 @@ async def test_nul_in_body_is_422_not_500(client: httpx.AsyncClient) -> None:
 
     r = await client.post("/v1/admin/merchants", headers=await admin_headers(client), json=key)
     assert r.status_code == 422
+
+
+async def test_pool_exhaustion_returns_503_not_500(client: httpx.AsyncClient) -> None:
+    """Sous surcharge, plus de connexion disponible : 503 + Retry-After (délestage), jamais 500."""
+    from collections.abc import AsyncIterator
+
+    from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.db import get_session
+    from app.main import app
+
+    async def exhausted() -> AsyncIterator[AsyncSession]:
+        raise PoolTimeoutError("QueuePool limit reached")
+        yield  # pragma: no cover
+
+    app.dependency_overrides[get_session] = exhausted
+    r = await client.get("/readyz")
+    assert r.status_code == 503
+    r = await client.get("/v1/payment-intents", headers={"Authorization": "Bearer sk_test_x"})
+    assert r.status_code == 503 and r.json()["code"] == "service_overloaded"
+    assert r.headers["retry-after"] == "1"
