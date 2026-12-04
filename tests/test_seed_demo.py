@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import hmac
 import json
@@ -51,3 +52,23 @@ async def test_merchant_demo_verifies_signature() -> None:
             "/webhooks", content=body, headers={"X-Xaalis-Signature": f"t={old},v1={sig_old}"}
         )
         assert r.status_code == 400
+
+
+async def test_concurrent_seeding_creates_one_merchant(session: AsyncSession) -> None:
+    """Plusieurs processus API qui démarrent ensemble (WEB_CONCURRENCY > 1) : un seul crée."""
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    engine = create_async_engine(settings.database_url, poolclass=NullPool)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def run() -> bool:
+        async with factory() as s:
+            return await seed_demo(s)
+
+    results = await asyncio.gather(*[run() for _ in range(6)])
+    assert results.count(True) == 1 and results.count(False) == 5
+    n = (await session.execute(text("SELECT count(*) FROM merchants"))).scalar_one()
+    assert n == 1
+    await engine.dispose()

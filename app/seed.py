@@ -13,17 +13,22 @@ DEMO_EMAIL = "demo@xaalis.sn"
 
 async def seed_demo(session: AsyncSession) -> bool:
     """Idempotent. Retourne True si le marchand de démo a été créé."""
-    exists = (
-        await session.execute(text("SELECT 1 FROM merchants WHERE email = :e"), {"e": DEMO_EMAIL})
-    ).first()
-    if exists:
-        return False
     merchant_id = new_id("m")
     env_id = new_id("env")
-    await session.execute(
-        text("INSERT INTO merchants (id, name, email) VALUES (:i, 'Demo Shop', :e)"),
-        {"i": merchant_id, "e": DEMO_EMAIL},
-    )
+    # ON CONFLICT : si plusieurs processus API démarrent en même temps (WEB_CONCURRENCY > 1), un
+    # seul crée le marchand ; les autres attendent la fin de sa transaction puis ne font rien.
+    created = (
+        await session.execute(
+            text(
+                "INSERT INTO merchants (id, name, email) VALUES (:i, 'Demo Shop', :e) "
+                "ON CONFLICT (email) DO NOTHING RETURNING id"
+            ),
+            {"i": merchant_id, "e": DEMO_EMAIL},
+        )
+    ).first()
+    if created is None:
+        await session.rollback()
+        return False
     await session.execute(
         text(
             "INSERT INTO merchant_environments (id, merchant_id, livemode, public_key, "

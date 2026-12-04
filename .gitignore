@@ -4,4 +4,8 @@ __pycache__/
 .coverage
 .mypy_cache/
 .ruff_cache/
-.pytest_cache/docs/load-test-results*
+.pytest_cache/
+.hypothesis/
+.schemathesis/
+dump.rdb
+docs/load-test-results*

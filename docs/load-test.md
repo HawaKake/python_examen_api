@@ -10,7 +10,7 @@ $env:ADMIN_PASSWORD = "admin"   # valeur de ADMIN_PASSWORD du compose
 uv run locust -f tests/load/locustfile.py --headless -u 200 -r 50 -t 2m --host http://localhost:8000 --csv docs/load-test-results
 ```
 
-Pour utiliser plusieurs processus API : `WEB_CONCURRENCY=4 docker compose up --build -d`.
+Pour utiliser plusieurs processus API : `$env:WEB_CONCURRENCY = "4"` puis `docker compose up --build -d` (PowerShell ; la variable est transmise à l'API par le compose).
 
 ## Choix du scénario
 
